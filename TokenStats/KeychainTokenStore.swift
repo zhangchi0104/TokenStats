@@ -6,12 +6,26 @@
 //  keychain item — never Claude Code's (ADR-0001). One JSON-encoded generic
 //  password item.
 //
+//  NOTE: uses the legacy keychain. The data-protection keychain
+//  (kSecUseDataProtectionKeychain) would avoid interactive ACL prompts, but it
+//  needs a keychain-access-group entitlement this locally-signed build lacks
+//  (SecItemAdd → errSecMissingEntitlement). AuthSession caches the token in
+//  memory so we read the keychain at most once per launch, keeping prompts
+//  rare; "Always Allow" on that prompt persists until the signature changes.
+//
 
 import Foundation
 
 struct KeychainTokenStore {
     private let service = "dev.otakuma.TokenStats.oauth"
-    private let account = "default"
+    private let account: String
+
+    /// One keychain item per account so Coding Agents' tokens never overwrite
+    /// each other. Claude Code keeps the original "default" account for
+    /// backward compatibility with already-stored tokens.
+    init(account: String = "default") {
+        self.account = account
+    }
 
     func save(_ tokens: OAuthTokens) throws {
         let data = try JSONEncoder().encode(tokens)

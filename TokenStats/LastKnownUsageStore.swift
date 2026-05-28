@@ -11,23 +11,49 @@ import Foundation
 
 struct LastKnownUsageStore {
     private let defaults: UserDefaults
-    private let key = "lastKnownUsageSnapshot"
+    private let legacyKey = "lastKnownUsageSnapshot"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
     }
 
     func save(_ snapshot: UsageSnapshot) {
+        save(snapshot, for: .claudeCode)
+    }
+
+    func save(_ snapshot: UsageSnapshot, for agentID: CodingAgentID) {
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        defaults.set(data, forKey: key)
+        defaults.set(data, forKey: key(for: agentID))
     }
 
     func load() -> UsageSnapshot? {
-        guard let data = defaults.data(forKey: key) else { return nil }
+        load(for: .claudeCode)
+    }
+
+    func load(for agentID: CodingAgentID) -> UsageSnapshot? {
+        let data = defaults.data(forKey: key(for: agentID))
+            ?? legacyData(for: agentID)
+        guard let data else { return nil }
         return try? JSONDecoder().decode(UsageSnapshot.self, from: data)
     }
 
     func clear() {
-        defaults.removeObject(forKey: key)
+        clear(for: .claudeCode)
+    }
+
+    func clear(for agentID: CodingAgentID) {
+        defaults.removeObject(forKey: key(for: agentID))
+        if agentID == .claudeCode {
+            defaults.removeObject(forKey: legacyKey)
+        }
+    }
+
+    private func key(for agentID: CodingAgentID) -> String {
+        "\(legacyKey).\(agentID.rawValue)"
+    }
+
+    private func legacyData(for agentID: CodingAgentID) -> Data? {
+        guard agentID == .claudeCode else { return nil }
+        return defaults.data(forKey: legacyKey)
     }
 }

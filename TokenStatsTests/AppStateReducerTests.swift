@@ -61,4 +61,38 @@ struct AppStateReducerTests {
 
         #expect(state == .fresh(snap))
     }
+
+    @Test func targetedFetchSuccessUpdatesOnlyThatCodingAgent() {
+        let claudeSnapshot = snapshot(percent: 24)
+        let codexSnapshot = snapshot(percent: 12)
+        let start = CodingAgentStates([
+            .claudeCode: .loading,
+            .codex: .fresh(codexSnapshot),
+        ])
+
+        let state = CodingAgentStateReducer.reduce(
+            state: start,
+            event: .fetchSucceeded(.claudeCode, claudeSnapshot)
+        )
+
+        #expect(state[.claudeCode] == .fresh(claudeSnapshot))
+        #expect(state[.codex] == .fresh(codexSnapshot))
+    }
+
+    @Test func targetedFetchFailureStalesOnlyThatCodingAgent() {
+        let claudeSnapshot = snapshot(percent: 24)
+        let codexSnapshot = snapshot(percent: 12)
+        let start = CodingAgentStates([
+            .claudeCode: .fresh(claudeSnapshot),
+            .codex: .fresh(codexSnapshot),
+        ])
+
+        let state = CodingAgentStateReducer.reduce(
+            state: start,
+            event: .fetchFailed(.claudeCode)
+        )
+
+        #expect(state[.claudeCode] == .staleDisclosed(claudeSnapshot))
+        #expect(state[.codex] == .fresh(codexSnapshot))
+    }
 }

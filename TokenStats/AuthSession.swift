@@ -16,12 +16,26 @@ final class AuthSession {
     /// PKCE + state for an in-flight login; cleared once the code is exchanged.
     private var pending: (pkce: PKCE, state: String)?
 
+    /// In-memory copy so we hit the keychain at most once per launch, not on
+    /// every refresh trigger. `loaded` distinguishes "not yet read" from
+    /// "read, and there was nothing".
+    private var cached: OAuthTokens?
+    private var loaded = false
+
     init(store: KeychainTokenStore = KeychainTokenStore(), client: OAuthClient = OAuthClient()) {
         self.store = store
         self.client = client
     }
 
-    var isSignedIn: Bool { store.load() != nil }
+    private func currentTokens() -> OAuthTokens? {
+        if !loaded {
+            cached = store.load()
+            loaded = true
+        }
+        return cached
+    }
+
+    var isSignedIn: Bool { currentTokens() != nil }
 
     /// Open the browser for the user to approve; they'll paste back a code.
     func beginLogin() {
@@ -37,20 +51,25 @@ final class AuthSession {
         let (code, _) = OAuthFlow.splitPastedCode(pastedCode)
         let tokens = try await client.exchangeCode(code, verifier: pending.pkce.verifier, state: pending.state)
         try store.save(tokens)
+        cached = tokens
+        loaded = true
         self.pending = nil
     }
 
     func signOut() {
         store.clear()
+        cached = nil
+        loaded = true
         pending = nil
     }
 
     /// A valid bearer token, refreshing first if the stored one has expired.
     func validAccessToken() async throws -> String {
-        guard var tokens = store.load() else { throw UsageError.notSignedIn }
+        guard var tokens = currentTokens() else { throw UsageError.notSignedIn }
         if tokens.isExpired {
             tokens = try await client.refresh(refreshToken: tokens.refreshToken)
             try store.save(tokens)
+            cached = tokens
         }
         return tokens.accessToken
     }

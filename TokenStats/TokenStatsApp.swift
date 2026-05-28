@@ -3,8 +3,10 @@
 //  TokenStats
 //
 //  Menu-bar-only app (LSUIElement, set in the generated Info.plist — no Dock
-//  icon). The label shows the 5-hour Usage Window percent; clicking opens the
-//  popover anchored to it.
+//  icon). The label shows each signed-in Coding Agent's primary (5-hour) Usage
+//  Window percent — a single percent when only one is available, or compact
+//  side-by-side readings (e.g. "C: 24% X: 12%") when both are. Clicking opens
+//  the popover anchored to it.
 //
 
 import SwiftUI
@@ -22,9 +24,9 @@ struct TokenStatsApp: App {
             PopoverView(model: model)
                 .onAppear { model.refreshOnPopoverOpen() }
         } label: {
-            // Monochrome icon + 5-hour percent — no threshold colors (PRD).
+            // Monochrome icon + per-agent percent — no threshold colors (PRD).
             Image(systemName: "gauge.with.dots.needle.33percent")
-            Text(UsageFormatting.menuBarText(for: model.state))
+            Text(MenuBarSummary.text(for: model.menuBarSummaries))
         }
         .menuBarExtraStyle(.window)
     }

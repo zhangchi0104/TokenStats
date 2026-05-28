@@ -16,5 +16,27 @@ protocol UsageProvider {
 
 enum UsageError: Error {
     case notSignedIn
-    case badResponse(status: Int)
+    /// Non-2xx from the usage endpoint; body prefix kept for diagnosis.
+    case badResponse(status: Int, body: String)
+    /// 200 OK but no recognized Usage Windows — likely the response shape
+    /// changed (see ADR-0001). Body prefix kept for diagnosis.
+    case noWindows(body: String)
+    /// The OAuth login could not complete (e.g. state mismatch, listener error).
+    case loginFailed(String)
+}
+
+extension UsageError {
+    /// A short, user-facing explanation for the popover diagnostics line.
+    var displayText: String {
+        switch self {
+        case .notSignedIn:
+            return "Not signed in."
+        case .badResponse(let status, let body):
+            return "HTTP \(status). \(body.prefix(200))"
+        case .noWindows(let body):
+            return "Got data but no Usage Windows recognized. \(body.prefix(200))"
+        case .loginFailed(let detail):
+            return "Login failed. \(detail)"
+        }
+    }
 }

@@ -9,20 +9,37 @@ GET https://api.anthropic.com/api/oauth/usage
 Authorization: Bearer <oauth access token>
 ```
 
-Response shape (reconstructed from the binary's own parsing code):
+Response shape — **empirically confirmed against the live endpoint on 2026-05-28**
+(this corrects the earlier binary reconstruction, which was wrong on both field
+encodings):
 
 ```jsonc
 {
-  "five_hour":  { "utilization": 0.42, "resets_at": 1716800000 },  // primary "session limit"
-  "seven_day":  { "utilization": 0.18, "resets_at": 1717200000 },  // "weekly limit"
+  "five_hour": { "utilization": 24.0, "resets_at": "2026-05-28T04:09:59.816765+00:00" }, // primary "session limit"
+  "seven_day": { "utilization": 18.0, "resets_at": "2026-05-28T06:00:00.816789+00:00" }, // "weekly limit"
+  "seven_day_oauth_apps": null,
+  "extra_usage": { "is_enabled": true, "monthly_limit": 15500, "used_credits": 5652.0, "utilization": 36.46, "currency": "AUD" }, // credit amounts are in cents: 5652 = $56.52 of $155.00
   // also seen: seven_day_opus, seven_day_sonnet, overage
 }
 ```
 
-- `utilization` is a **fraction 0..1** — multiply by 100 for percent (the binary does `utilization * 100`).
-- `resets_at` is **Unix epoch seconds** (the binary does `new Date(resets_at * 1000)`).
-- Each block is optional — code guards with `...five_hour && {...}`. Handle missing blocks.
-- Maps directly onto our normalized **Usage Window**: `five_hour` → primary, `seven_day` → secondary.
+- `utilization` is **already a percent (0–100)** — use it directly. (The old
+  "fraction 0..1, multiply by 100" reconstruction was wrong: real values like
+  `24.0` would be 2400%.)
+- `resets_at` is an **ISO-8601 timestamp string** with fractional seconds and an
+  explicit UTC offset — NOT Unix epoch seconds. Parse with `ISO8601DateFormatter`
+  (`.withFractionalSeconds`); fall back by stripping the fraction for robustness.
+- `resets_at` may also be explicit `null` when utilization is `0.0`; keep the
+  Usage Window and treat reset time as unavailable rather than dropping it.
+- On usage-credit plans, the Usage Window fields may be zero/null placeholders
+  while `extra_usage` carries the meaningful quota percentage. TokenStats shows
+  all present windows — the 5-hour/weekly rows still render (at 0% with reset
+  time unavailable) alongside `extra_usage` as **Usage credits** — so the
+  rate-limit windows remain visible once they start carrying data.
+- Each block is optional, and unknown keys (`seven_day_oauth_apps`, etc.) appear
+  and may be `null` — decode each known block independently and ignore the rest.
+- Maps directly onto our normalized **Usage Window**: `five_hour` → primary,
+  `seven_day` → secondary; `extra_usage` → usage-credit meter when present.
 
 Alternative source (fallback, not chosen): the same numbers ride on normal API response headers
 `anthropic-ratelimit-unified-5h-utilization`, `-7d-utilization`, `-overage-utilization`.

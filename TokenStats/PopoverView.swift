@@ -2,76 +2,143 @@
 //  PopoverView.swift
 //  TokenStats
 //
-//  The popover anchored to the menu-bar item: both Usage Windows in detail,
-//  a last-updated / staleness line, manual refresh, and a sign-in / Quit
-//  footer. All copy follows the glossary (Usage Window, never "session").
+//  The popover anchored to the menu-bar item: one section per Coding Agent
+//  (Claude Code first, Codex second), each with its own Usage Windows,
+//  last-updated / staleness line, sign-in, refresh, and account controls, plus
+//  a shared Quit footer. All copy follows the glossary (Usage Window, never
+//  "session"; full agent names in the popover).
 //
 
 import SwiftUI
 
 struct PopoverView: View {
-    @Bindable var model: UsageModel
+    let model: UsageModel
     @State private var pastedCode = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            switch model.state {
-            case .signedOut:
-                signedOut
-            case .loading:
-                ProgressView("Loading usage…")
-                    .frame(maxWidth: .infinity)
-            case .fresh(let snapshot):
-                windows(snapshot)
-                statusLine(text: "Updated \(UsageFormatting.relativeAge(of: snapshot.fetchedAt))",
-                           isStale: false)
-                signedInFooter
-            case .staleDisclosed(let snapshot):
-                windows(snapshot)
-                statusLine(text: "Couldn't refresh · last updated \(UsageFormatting.relativeAge(of: snapshot.fetchedAt))",
-                           isStale: true)
-                signedInFooter
+            header
+
+            ForEach(Array(UsageModel.order.enumerated()), id: \.element) { index, id in
+                if index > 0 { Divider() }
+                AgentSection(model: model, id: id, pastedCode: $pastedCode)
+            }
+
+            Divider()
+            HStack {
+                Spacer()
+                Button("Quit TokenStats") { model.quit() }
             }
         }
         .padding(14)
-        .frame(width: 280)
+        .frame(width: 300)
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text("TokenStats").font(.headline)
+            Spacer()
+            Button {
+                model.refreshAllManually()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .buttonStyle(.borderless)
+            .help("Refresh all")
+        }
+    }
+}
+
+/// One Coding Agent's section: name, state-dependent body, and its own
+/// sign-in / refresh / account controls.
+private struct AgentSection: View {
+    let model: UsageModel
+    let id: CodingAgentID
+    @Binding var pastedCode: String
+
+    private var displayName: String {
+        switch id {
+        case .claudeCode: return "Claude Code"
+        case .codex: return "Codex"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(displayName).font(.subheadline.weight(.semibold))
+                Spacer()
+                if model.isRefreshing(id) {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            content
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch model.agentStates[id] {
+        case .signedOut:
+            signedOut
+        case .loading:
+            if model.isRefreshing(id) {
+                Text("Loading usage…").font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("Couldn't load usage.").font(.caption)
+            }
+            diagnostics
+            signedInControls
+        case .fresh(let snapshot):
+            windows(snapshot)
+            statusLine(text: "Updated \(UsageFormatting.relativeAge(of: snapshot.fetchedAt))",
+                       isStale: false)
+            signedInControls
+        case .staleDisclosed(let snapshot):
+            windows(snapshot)
+            statusLine(text: "Couldn't refresh · last updated \(UsageFormatting.relativeAge(of: snapshot.fetchedAt))",
+                       isStale: true)
+            diagnostics
+            signedInControls
+        }
     }
 
     // MARK: - Signed out
 
-    private var signedOut: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("TokenStats")
-                .font(.headline)
-            Text("Sign in to Claude Code to see your Usage Windows.")
+    @ViewBuilder private var signedOut: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Sign in to \(displayName) to see your Usage Windows.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            Button(model.isAwaitingCode ? "Re-open browser" : "Sign in to Claude Code") {
-                model.signIn()
-            }
-
-            if model.isAwaitingCode {
-                Text("Approve in your browser, then paste the code here:")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                HStack {
-                    TextField("Paste code", text: $pastedCode)
-                        .textFieldStyle(.roundedBorder)
-                    Button("Submit") {
-                        model.submitPastedCode(pastedCode)
-                        pastedCode = ""
-                    }
-                    .disabled(pastedCode.isEmpty)
+            switch id {
+            case .claudeCode:
+                Button(model.isAwaitingCode ? "Re-open browser" : "Sign in to Claude Code") {
+                    model.signInClaude()
                 }
+                if model.isAwaitingCode {
+                    Text("Approve in your browser, then paste the code here:")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        TextField("Paste code", text: $pastedCode)
+                            .textFieldStyle(.roundedBorder)
+                        Button("Submit") {
+                            model.submitPastedCode(pastedCode)
+                            pastedCode = ""
+                        }
+                        .disabled(pastedCode.isEmpty)
+                    }
+                }
+            case .codex:
+                Button("Sign in to Codex") { model.signInCodex() }
+                Text("Approve in your browser; TokenStats finishes automatically.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
 
-            if let error = model.loginError {
+            if let error = model.loginError[id] {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
-
-            Divider()
-            Button("Quit TokenStats") { model.quit() }
         }
     }
 
@@ -97,30 +164,36 @@ struct PopoverView: View {
         }
     }
 
-    private var signedInFooter: some View {
-        VStack(spacing: 10) {
-            Divider()
-            HStack {
-                Button {
-                    model.refreshManually()
-                } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-                .disabled(model.isRefreshing)
+    @ViewBuilder private var diagnostics: some View {
+        if let diagnostics = model.diagnostics[id] {
+            Text(diagnostics)
+                .font(.caption2.monospaced())
+                .foregroundStyle(.red)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
 
-                Spacer()
-
-                Menu("Account") {
-                    Button("Sign out", action: model.signOut)
-                    Button("Quit TokenStats", action: model.quit)
-                }
-                .fixedSize()
+    private var signedInControls: some View {
+        HStack {
+            Button {
+                model.refreshManually(id)
+            } label: {
+                Label("Refresh", systemImage: "arrow.clockwise")
             }
+            .disabled(model.isRefreshing(id))
+
+            Spacer()
+
+            Menu("Account") {
+                Button("Sign out") { model.signOut(id) }
+            }
+            .fixedSize()
         }
     }
 }
 
-/// One Usage Window: label, percent, a bar, and a reset countdown.
+/// One usage quota row: label, percent, bar, and reset/detail text.
 private struct WindowRow: View {
     let window: UsageWindow
 
@@ -134,13 +207,23 @@ private struct WindowRow: View {
             }
             ProgressView(value: min(max(window.percentConsumed, 0), 100), total: 100)
                 .tint(.primary)
-            HStack {
-                Text(UsageFormatting.countdown(to: window.resetAt))
-                Spacer()
-                Text(UsageFormatting.absoluteTime(window.resetAt))
+            if let resetAt = window.resetAt {
+                HStack {
+                    Text(UsageFormatting.countdown(to: resetAt))
+                    Spacer()
+                    Text(UsageFormatting.absoluteTime(resetAt))
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            } else if let detailText = window.detailText {
+                Text(detailText)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("reset time unavailable")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
-            .font(.caption2)
-            .foregroundStyle(.secondary)
         }
     }
 }

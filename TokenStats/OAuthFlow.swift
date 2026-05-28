@@ -14,6 +14,17 @@ struct OAuthTokens: Codable, Equatable {
     var accessToken: String
     var refreshToken: String
     var expiresAt: Date
+    /// Codex only: the ChatGPT account id parsed from the id_token, sent as the
+    /// `ChatGPT-Account-Id` header on the usage call. nil for Claude Code and
+    /// for tokens stored before this field existed (decodes as nil).
+    var accountID: String?
+
+    init(accessToken: String, refreshToken: String, expiresAt: Date, accountID: String? = nil) {
+        self.accessToken = accessToken
+        self.refreshToken = refreshToken
+        self.expiresAt = expiresAt
+        self.accountID = accountID
+    }
 
     /// True once we're within a minute of expiry — refresh proactively.
     var isExpired: Bool { Date() >= expiresAt.addingTimeInterval(-60) }

@@ -2,11 +2,36 @@
 //  UsageFormatting.swift
 //  TokenStats
 //
-//  Presentation helpers — countdown to reset, relative "updated" age, and the
-//  menu-bar label string derived from AppState. Not unit-tested (presentation).
+//  Presentation helpers — menu-bar summaries, countdown to reset, relative
+//  "updated" age, and labels derived from AppState.
 //
 
 import Foundation
+
+struct CodingAgentUsageSummary: Equatable {
+    let shortLabel: String
+    let state: AppState
+}
+
+enum MenuBarSummary {
+    static func text(for agents: [CodingAgentUsageSummary]) -> String {
+        let visibleAgents = agents.filter(\.isVisibleInMenuBar)
+        guard let first = visibleAgents.first else { return "—" }
+        if visibleAgents.count == 1 {
+            return UsageFormatting.menuBarText(for: first.state)
+        }
+        return visibleAgents.map { agent in
+            "\(agent.shortLabel): \(UsageFormatting.menuBarText(for: agent.state))"
+        }.joined(separator: " ")
+    }
+}
+
+private extension CodingAgentUsageSummary {
+    var isVisibleInMenuBar: Bool {
+        if case .signedOut = state { return false }
+        return true
+    }
+}
 
 enum UsageFormatting {
 
