@@ -84,13 +84,3 @@ enum CodexOAuthFlow {
         return json["chatgpt_account_id"] as? String
     }
 }
-
-extension Data {
-    init?(base64URLEncoded string: String) {
-        var s = string
-            .replacingOccurrences(of: "-", with: "+")
-            .replacingOccurrences(of: "_", with: "/")
-        while s.count % 4 != 0 { s.append("=") }
-        self.init(base64Encoded: s)
-    }
-}

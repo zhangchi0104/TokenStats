@@ -18,7 +18,20 @@ import Network
 final class LoopbackAuthListener {
     struct Callback: Equatable { let code: String; let state: String }
 
-    enum ListenerError: Error { case noPort, badRequest, closed }
+    enum ListenerError: Error, LocalizedError {
+        case noPort, badRequest, closed, timedOut
+        case authorization(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .noPort: return "Could not open a local port for sign-in."
+            case .badRequest: return "The sign-in redirect was malformed."
+            case .closed: return "Sign-in was cancelled."
+            case .timedOut: return "Sign-in timed out. Approve in the browser, then try again."
+            case .authorization(let message): return message
+            }
+        }
+    }
 
     private let listener: NWListener
     private let queue = DispatchQueue(label: "dev.otakuma.TokenStats.codex.loopback")
@@ -26,8 +39,12 @@ final class LoopbackAuthListener {
     private var codeContinuation: CheckedContinuation<Callback, Error>?
     private var pending: Result<Callback, Error>?
     private var connection: NWConnection?
+    private let timeout: TimeInterval
+    private var timeoutWorkItem: DispatchWorkItem?
+    private var didTimeout = false
 
-    init() throws {
+    init(timeout: TimeInterval = 300) throws {
+        self.timeout = timeout
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         // Prefer the CLI's port for redirect-URI compatibility; otherwise let
@@ -57,6 +74,14 @@ final class LoopbackAuthListener {
                 case .failed(let error):
                     resumed = true
                     cont.resume(throwing: error)
+                case .waiting(let error):
+                    // Port unavailable (e.g. a prior sign-in still holds 1455).
+                    // Fail fast with the reason instead of hanging the login.
+                    resumed = true
+                    cont.resume(throwing: error)
+                case .cancelled:
+                    resumed = true
+                    cont.resume(throwing: self.didTimeout ? ListenerError.timedOut : ListenerError.closed)
                 default:
                     break
                 }
@@ -65,7 +90,21 @@ final class LoopbackAuthListener {
                 self?.receive(on: connection)
             }
             listener.start(queue: queue)
+            armTimeout()
         }
+    }
+
+    /// Bound the whole flow so an abandoned browser approval can't hang the
+    /// login Task (and pin the port) forever.
+    private func armTimeout() {
+        let workItem = DispatchWorkItem { [weak self] in self?.fireTimeout() }
+        timeoutWorkItem = workItem
+        queue.asyncAfter(deadline: .now() + timeout, execute: workItem)
+    }
+
+    private func fireTimeout() {
+        didTimeout = true
+        deliver(.failure(ListenerError.timedOut))
     }
 
     /// Await the browser's redirect, yielding the authorization code and state.
@@ -100,7 +139,13 @@ final class LoopbackAuthListener {
             let requestLine = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
             guard let callback = Self.parseCallback(httpRequest: requestLine) else {
                 self.respond(connection, html: Self.failureHTML)
-                self.deliver(.failure(ListenerError.badRequest))
+                // Distinguish a provider error redirect (?error=access_denied…)
+                // from a malformed request so the user sees the real reason.
+                if let message = Self.parseError(httpRequest: requestLine) {
+                    self.deliver(.failure(ListenerError.authorization(message)))
+                } else {
+                    self.deliver(.failure(ListenerError.badRequest))
+                }
                 return
             }
             self.respond(connection, html: Self.successHTML)
@@ -123,6 +168,7 @@ final class LoopbackAuthListener {
     }
 
     private func deliver(_ result: Result<Callback, Error>) {
+        timeoutWorkItem?.cancel()
         lock.lock()
         if let cont = codeContinuation {
             codeContinuation = nil
@@ -151,6 +197,21 @@ final class LoopbackAuthListener {
               !code.isEmpty
         else { return nil }
         return Callback(code: code, state: state)
+    }
+
+    /// Pure: pull an OAuth `error` (and optional `error_description`) out of an
+    /// error redirect so a denied/failed approval reports the real reason
+    /// rather than a generic "no authorization code" message.
+    static func parseError(httpRequest: String) -> String? {
+        guard let firstLine = httpRequest.split(separator: "\r\n", maxSplits: 1).first
+            ?? httpRequest.split(separator: "\n", maxSplits: 1).first else { return nil }
+        let parts = firstLine.split(separator: " ")
+        guard parts.count >= 2,
+              let components = URLComponents(string: "http://localhost\(String(parts[1]))"),
+              let error = components.queryItems?.first(where: { $0.name == "error" })?.value
+        else { return nil }
+        let description = components.queryItems?.first(where: { $0.name == "error_description" })?.value
+        return description.map { "\(error): \($0)" } ?? error
     }
 
     private static let successHTML = """

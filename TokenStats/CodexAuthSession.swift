@@ -52,6 +52,12 @@ final class CodexAuthSession {
         let tokens = try await client.exchangeCode(
             callback.code, verifier: pkce.verifier, redirectURI: redirectURI
         )
+        // Without a refresh token we can't keep the session alive past the
+        // short-lived access token; surface that now instead of appearing
+        // signed in and silently failing on the first refresh.
+        guard !tokens.refreshToken.isEmpty else {
+            throw UsageError.loginFailed("Sign-in did not return a refresh token; cannot stay signed in.")
+        }
         try store.save(tokens)
         cached = tokens
         loaded = true

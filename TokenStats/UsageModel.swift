@@ -159,6 +159,9 @@ final class UsageModel {
     // MARK: - Core loop (per agent)
 
     private func refresh(_ id: CodingAgentID, trigger: RefreshTrigger) async {
+        // A fetch is already in flight for this agent; let it finish (and
+        // reschedule the timer) rather than firing a duplicate network call.
+        guard !refreshing.contains(id) else { return }
         let decision = RefreshPolicy.decide(
             trigger: trigger, lastFetch: lastFetch[id], now: Date(),
             consecutiveFailures: failures[id] ?? 0
@@ -179,6 +182,9 @@ final class UsageModel {
 
         do {
             let windows = try await provider.fetchUsage()
+            // The user may have signed out while the fetch was in flight; if so,
+            // discard the result rather than resurrecting cleared usage.
+            guard isSignedIn(id) else { return }
             let snapshot = UsageSnapshot(windows: windows, fetchedAt: Date())
             lastKnown.save(snapshot, for: id)
             lastFetch[id] = Date()
@@ -209,7 +215,9 @@ final class UsageModel {
     }
 
     private func detail(of error: Error) -> String {
-        (error as? UsageError)?.displayText ?? String(describing: error)
+        if let usage = error as? UsageError { return usage.displayText }
+        if let described = (error as? LocalizedError)?.errorDescription { return described }
+        return String(describing: error)
     }
 
     // MARK: - Timer & wake
@@ -230,7 +238,7 @@ final class UsageModel {
         ) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                for id in Self.order { await self.refresh(id, trigger: .wake) }
+                for id in Self.order { Task { await self.refresh(id, trigger: .wake) } }
             }
         }
     }

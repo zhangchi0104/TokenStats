@@ -6,12 +6,16 @@
 //  keychain item — never Claude Code's (ADR-0001). One JSON-encoded generic
 //  password item.
 //
-//  NOTE: uses the legacy keychain. The data-protection keychain
-//  (kSecUseDataProtectionKeychain) would avoid interactive ACL prompts, but it
-//  needs a keychain-access-group entitlement this locally-signed build lacks
-//  (SecItemAdd → errSecMissingEntitlement). AuthSession caches the token in
-//  memory so we read the keychain at most once per launch, keeping prompts
-//  rare; "Always Allow" on that prompt persists until the signature changes.
+//  Uses the legacy keychain, whose per-item ACL is keyed to the creating app's
+//  code-signing Designated Requirement. Because the app is team-signed (Apple
+//  Development locally, Developer ID for distribution) rather than ad-hoc ("-"),
+//  that requirement is bundle-id/cert based and stable across rebuilds — so the
+//  user is prompted at most once ("Always Allow") and never again, in dev or
+//  release. (The prompt-free data-protection keychain would need an
+//  application-identifier / keychain-access-groups entitlement, which requires
+//  a provisioning profile this project isn't set up with; SecItemAdd would
+//  otherwise fail with errSecMissingEntitlement.) AuthSession also caches the
+//  token in memory, so we touch the keychain at most once per launch.
 //
 
 import Foundation

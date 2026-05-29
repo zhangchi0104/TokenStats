@@ -26,6 +26,10 @@ enum RefreshPolicy {
 
     /// Background poll cadence when healthy.
     static let baseInterval: TimeInterval = 30 * 60
+    /// Ceiling for exponential backoff so a long failure streak can't push the
+    /// interval to an absurd (or non-finite, via `pow` overflow) value that
+    /// effectively kills the timer.
+    static let maxInterval: TimeInterval = 6 * 60 * 60
 
     static func decide(
         trigger: RefreshTrigger,
@@ -34,7 +38,7 @@ enum RefreshPolicy {
         consecutiveFailures: Int
     ) -> RefreshDecision {
         // Backoff applies to failures only; 0 failures => base interval.
-        let interval = baseInterval * pow(2, Double(max(0, consecutiveFailures)))
+        let interval = min(baseInterval * pow(2, Double(max(0, consecutiveFailures))), maxInterval)
 
         let shouldFetch: Bool
         switch trigger {

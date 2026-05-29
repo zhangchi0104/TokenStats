@@ -101,4 +101,14 @@ extension Data {
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
     }
+
+    /// Decode the base64url encoding produced by `base64URLEncodedString()`
+    /// (used to read JWT id_token segments).
+    init?(base64URLEncoded string: String) {
+        var s = string
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        while s.count % 4 != 0 { s.append("=") }
+        self.init(base64Encoded: s)
+    }
 }

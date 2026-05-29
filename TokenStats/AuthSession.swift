@@ -48,7 +48,12 @@ final class AuthSession {
     /// Exchange the pasted `code#state` for tokens and store them.
     func completeLogin(pastedCode: String) async throws {
         guard let pending else { throw UsageError.notSignedIn }
-        let (code, _) = OAuthFlow.splitPastedCode(pastedCode)
+        let (code, returnedState) = OAuthFlow.splitPastedCode(pastedCode)
+        // When the callback appends the state (`code#state`), validate it against
+        // the state we generated for this login — the OAuth CSRF protection.
+        if let returnedState, returnedState != pending.state {
+            throw UsageError.loginFailed("State mismatch — possible interference; try again.")
+        }
         let tokens = try await client.exchangeCode(code, verifier: pending.pkce.verifier, state: pending.state)
         try store.save(tokens)
         cached = tokens
