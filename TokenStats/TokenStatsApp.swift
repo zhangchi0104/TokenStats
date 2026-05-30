@@ -2,31 +2,32 @@
 //  TokenStatsApp.swift
 //  TokenStats
 //
-//  Created by 张弛 on 2026/5/27.
+//  Menu-bar-only app (LSUIElement, set in the generated Info.plist — no Dock
+//  icon). The label shows each signed-in Coding Agent's primary (5-hour) Usage
+//  Window percent — a single percent when only one is available, or compact
+//  side-by-side readings (e.g. "C: 24% X: 12%") when both are. Clicking opens
+//  the popover anchored to it.
 //
 
 import SwiftUI
-import SwiftData
 
 @main
 struct TokenStatsApp: App {
-    var sharedModelContainer: ModelContainer = {
-        let schema = Schema([
-            Item.self,
-        ])
-        let modelConfiguration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
+    private let model = UsageModel()
 
-        do {
-            return try ModelContainer(for: schema, configurations: [modelConfiguration])
-        } catch {
-            fatalError("Could not create ModelContainer: \(error)")
-        }
-    }()
+    init() {
+        model.start()
+    }
 
     var body: some Scene {
-        WindowGroup {
-            ContentView()
+        MenuBarExtra {
+            PopoverView(model: model)
+                .onAppear { model.refreshOnPopoverOpen() }
+        } label: {
+            // Monochrome icon + per-agent percent — no threshold colors (PRD).
+            Image(systemName: "gauge.with.dots.needle.33percent")
+            Text(MenuBarSummary.text(for: model.menuBarSummaries))
         }
-        .modelContainer(sharedModelContainer)
+        .menuBarExtraStyle(.window)
     }
 }
