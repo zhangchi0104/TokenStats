@@ -6,16 +6,18 @@
 //  keychain item — never Claude Code's (ADR-0001). One JSON-encoded generic
 //  password item.
 //
-//  Uses the legacy keychain, whose per-item ACL is keyed to the creating app's
-//  code-signing Designated Requirement. Because the app is team-signed (Apple
-//  Development locally, Developer ID for distribution) rather than ad-hoc ("-"),
-//  that requirement is bundle-id/cert based and stable across rebuilds — so the
-//  user is prompted at most once ("Always Allow") and never again, in dev or
-//  release. (The prompt-free data-protection keychain would need an
-//  application-identifier / keychain-access-groups entitlement, which requires
-//  a provisioning profile this project isn't set up with; SecItemAdd would
-//  otherwise fail with errSecMissingEntitlement.) AuthSession also caches the
-//  token in memory, so we touch the keychain at most once per launch.
+//  Uses the data-protection keychain (kSecUseDataProtectionKeychain). Access is
+//  governed by the app's keychain access group — declared via the
+//  keychain-access-groups entitlement (see TokenStats.entitlements,
+//  "$(AppIdentifierPrefix)dev.otakuma.TokenStats") — NOT by the legacy
+//  interactive ACL. A sandboxed app's identity doesn't line up with the legacy
+//  keychain's "Always Allow" model, so the legacy store re-prompts for the
+//  login-keychain password on every rebuild/rerun; the data-protection keychain
+//  grants access purely by entitlement match and never prompts.
+//
+//  Items live in the app's own access group, so they are private to TokenStats
+//  and survive rebuilds. AuthSession also caches the token in memory, so we
+//  touch the keychain at most once per launch.
 //
 
 import Foundation
@@ -36,6 +38,9 @@ struct KeychainTokenStore {
         var query = baseQuery
         SecItemDelete(query as CFDictionary)
         query[kSecValueData as String] = data
+        // Available after first unlock so a background menu-bar refresh can read
+        // the token without the Mac being actively unlocked.
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
         let status = SecItemAdd(query as CFDictionary, nil)
         guard status == errSecSuccess else { throw KeychainError.status(status) }
     }
@@ -59,6 +64,9 @@ struct KeychainTokenStore {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
+            // Opt into the modern, entitlement-governed keychain — no per-rebuild
+            // "allow access to your keychain" prompts.
+            kSecUseDataProtectionKeychain as String: true,
         ]
     }
 
